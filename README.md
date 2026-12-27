@@ -23,15 +23,18 @@ engineering the native blade registry and per-bay repair state; they're not need
 
 ## Installing
 
-Grab `DumpRepair.dll` from the [latest release](../../releases/latest) and drop it into this mod's
-`dll/` folder (next to `main.lua`), so you have:
+From the [latest release](../../releases/latest), grab `BladeStocker.zip` and extract it straight
+into your `DCTMods/` folder - it already contains the right layout:
 
 ```
-BladeStocker/
+DCTMods/BladeStocker/
   dll/DumpRepair.dll
   main.lua
   mod.json
 ```
+
+(The release also has `DumpRepair.dll` on its own, for updating just the DLL in an existing
+install.)
 
 ## Building the DLL manually
 

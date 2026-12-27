@@ -17,15 +17,28 @@ jobs:
         shell: pwsh
         run: ./src/build.ps1
 
-      - name: Upload build artifact
+      - name: Package mod zip
+        shell: pwsh
+        run: |
+          $stage = "stage/BladeStocker"
+          New-Item -ItemType Directory -Force "$stage/dll" | Out-Null
+          Copy-Item dll/DumpRepair.dll "$stage/dll/"
+          Copy-Item main.lua, mod.json "$stage/"
+          Compress-Archive -Path "stage/BladeStocker" -DestinationPath "BladeStocker.zip"
+
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: DumpRepair.dll
-          path: dll/DumpRepair.dll
+          name: BladeStocker
+          path: |
+            dll/DumpRepair.dll
+            BladeStocker.zip
 
       - name: Create release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dll/DumpRepair.dll
+          files: |
+            dll/DumpRepair.dll
+            BladeStocker.zip
           generate_release_notes: true
