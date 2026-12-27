@@ -1,0 +1,10 @@
+{
+  "tweaks": [
+    {
+      "target": "settings:DCTBladeSettings",
+      "set": {
+        "MaxBlades": 10000
+      }
+    }
+  ]
+}
