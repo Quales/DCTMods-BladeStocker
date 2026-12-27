@@ -269,6 +269,7 @@ DCT.key("HOME", nil, function()
   copiedRefId = id
   copiedFrom = tostring(actor)
   DCT.log("Copy: from %s, reference blade id=%d", copiedFrom, id)
+  DCT.toast(string.format("BladeStocker: copied blade id=%d as reference", id), "success")
 end)
 
 -- PASTE: aim at a mainframe with empty bays, press Insert. For each empty bay, mints a brand-new
@@ -301,7 +302,11 @@ DCT.key("INS", nil, function()
     if not occupied then table.insert(emptyBays, bay) end
   end
   DCT.log("Insert: empty bays: %s", table.concat(emptyBays, ","))
-  if #emptyBays == 0 then DCT.log("Insert: nothing to stock") return end
+  if #emptyBays == 0 then
+    DCT.log("Insert: nothing to stock")
+    DCT.toast("BladeStocker: no empty bays here", "info")
+    return
+  end
 
   -- Mint a fresh clone for each empty bay and stock it in.
   local stocked = {}
@@ -320,4 +325,9 @@ DCT.key("INS", nil, function()
 
   local after = lib.call("dump_bays", string.format("%x", repairAddr))
   DCT.log("Insert: stocked [%s]; after -> %s", table.concat(stocked, ", "), tostring(after))
+  if #stocked > 0 then
+    DCT.toast(string.format("BladeStocker: stocked %d bay(s) from reference id=%d", #stocked, refId), "success")
+  else
+    DCT.toast("BladeStocker: nothing stocked - mint_clone failed, see log", "error")
+  end
 end)
