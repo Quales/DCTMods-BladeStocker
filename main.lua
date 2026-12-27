@@ -235,6 +235,26 @@ local function format_money(v)
   return "$" .. sign .. grouped
 end
 
+-- mint_clone copies a blade's native registry record (its parts/colour), but a separate, fully
+-- reflected struct - DCTBladeRegistryComponent.BladeS.Items[i].Blade (FDCTBlade) - carries its own
+-- bBurnedIn flag, which a freshly minted blade starts false (so it showed "not burned in" in the
+-- mainframe UI even though it works). No DLL needed: this is a normal UPROPERTY, so just find the
+-- new id's entry and set it true to match the reference it was cloned from.
+local function mark_burned_in(id)
+  local ok, regs = pcall(FindAllOf, "DCTBladeRegistryComponent")
+  if not ok or not regs or not regs[1] then return false end
+  local okItems, items = pcall(function() return regs[1].BladeS.Items end)
+  if not okItems or not items then return false end
+  for i = 1, #items do
+    local okBlade, blade = pcall(function() return items[i].Blade end)
+    if okBlade and blade.ID == id then
+      local okSet = pcall(function() blade.bBurnedIn = true end)
+      return okSet
+    end
+  end
+  return false
+end
+
 -- Borrowing an existing spare (via stock_bay) turned out to leave the Hub's own shelf/magazine stock
 -- tracking un-updated - the blade would then be referenced both by the shelf and by the mainframe bay
 -- at once, a real duplicate-reference risk. mint_clone avoids this entirely: it mints a brand-new,
@@ -390,6 +410,8 @@ DCT.key("INS", nil, function()
       local entry = "a3d7020000000000" .. "00000000" .. "01000000" .. le_hex(newId)
       local r, e = lib.call("stock_bay", string.format("%x %d %s", mfAddr, bay, entry))
       DCT.log("Insert: bay %d <- minted id=%d -> %s", bay, newId, tostring(r or e))
+      local burnedOk = mark_burned_in(newId)
+      if not burnedOk then DCT.log("Insert: bay %d - could not mark id=%d as burned in", bay, newId) end
       table.insert(stocked, string.format("bay%d=id%d", bay, newId))
       if unitCost and gameState then
         pcall(function() gameState:TrySpendMoney(unitCost, 5) end)
