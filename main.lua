@@ -1,5 +1,4 @@
--- BladeStocker Phase 1: read-only diagnostic. Press F9 while looking at a mainframe to dump the raw
--- per-bay repair-state bytes (UDCTRepairComponent+0x128) that UE4SS/Lua reflection normally can't see.
+-- BladeStocker: Copy (HOME) / Paste (INS) blade stocking for empty mainframe bays. See README.md.
 -- Build the DLL first: src/build.ps1
 local lib, reason = DCT.dll("DumpRepair.dll")
 if not lib then
@@ -10,155 +9,11 @@ end
 local base, err = lib.call("image_base")
 DCT.log("BladeStocker loaded, game module base = %s (%s)", tostring(base), tostring(err))
 
--- Finds whichever mainframe currently has a bay entry ending in the given 8-char little-endian E value
--- (e.g. "62010000" for E=354), to identify where a borrowed entry actually came from.
-DCT.key("F5", nil, function()
-  local needle = "72010000" -- id=370, little-endian (Mainframe 38)
-  local list = DCT.find_all("DCTMainframe")
-  local found = 0
-  for i = 1, #list do
-    local mf = list[i]
-    local ok, repairComp = pcall(function() return mf.BladeRepair end)
-    if ok and repairComp then
-      local okAddr, addr = pcall(function() return repairComp:GetAddress() end)
-      if okAddr then
-        local r = lib.call("dump_bays", string.format("%x", addr))
-        if r and r:find(needle, 1, true) then
-          local n = mf.RackName
-          local name = (type(n) == "string") and n or (n and n:ToString() or "?")
-          local okRG, rg = pcall(function() return mf.RackGroup end)
-          local okSw, sw = pcall(function() return mf.bSwapByGroupColor end)
-          DCT.log("F5: found %s RackGroup=%s bSwapByGroupColor=%s -> %s", name,
-            tostring(okRG and rg or "?"), tostring(okSw and sw or "?"), r)
-          found = found + 1
-        end
-      end
-    end
-  end
-  DCT.log("F5: scanned %d mainframes, %d match(es)", #list, found)
-end)
-
-DCT.key("F9", nil, function()
-  local actor = DCT.aim({ through = true, reach = 2000 })
-  if not actor then
-    DCT.log("F9: not looking at anything")
-    return
-  end
-  local ok, repairComp = pcall(function() return actor.BladeRepair end)
-  if not ok or not repairComp then
-    DCT.log("F9: %s has no BladeRepair component (%s)", tostring(actor), tostring(repairComp))
-    return
-  end
-  local ok2, addr = pcall(function() return repairComp:GetAddress() end)
-  if not ok2 then
-    DCT.log("F9: couldn't get BladeRepair's address: %s", tostring(addr))
-    return
-  end
-  local r, e = lib.call("dump_bays", string.format("%x", addr))
-  DCT.log("F9: %s -> %s", tostring(actor), tostring(r or e))
-end)
-
--- Phase 2: calls the game's own FUN_14501fb10 (the function its periodic bot-dispatch tick calls to
--- install a matching spare into a bay) directly, bay by bay, on whatever mainframe you're looking at.
--- No raw array/job writes from us - this is the exact same call the game makes on its own.
-DCT.key("F6", nil, function()
-  local actor = DCT.aim({ through = true, reach = 2000 })
-  if not actor then
-    DCT.log("F6: not looking at anything")
-    return
-  end
-  local ok, repairComp = pcall(function() return actor.BladeRepair end)
-  if not ok or not repairComp then
-    DCT.log("F6: %s has no BladeRepair component (%s)", tostring(actor), tostring(repairComp))
-    return
-  end
-  local okA, mfAddr = pcall(function() return actor:GetAddress() end)
-  local okR, repairAddr = pcall(function() return repairComp:GetAddress() end)
-  if not okA or not okR then
-    DCT.log("F6: couldn't get addresses (mf=%s repair=%s)", tostring(mfAddr), tostring(repairAddr))
-    return
-  end
-  local before = lib.call("dump_bays", string.format("%x", repairAddr))
-  DCT.log("F6: %s before -> %s", tostring(actor), tostring(before))
-  for bay = 0, 5 do
-    local r, e = lib.call("try_install", string.format("%x %d", mfAddr, bay))
-    DCT.log("F6: bay %d -> %s", bay, tostring(r or e))
-  end
-  local after = lib.call("dump_bays", string.format("%x", repairAddr))
-  DCT.log("F6: %s after -> %s", tostring(actor), tostring(after))
-end)
-
--- Exploration: before calling FUN_144d41530 (add-spare-to-magazine) for real, peek at the hub's own
--- memory at the offsets that function reads/writes (+0xa8 owner ptr, +0x1e0/0x1e8/0x1ec array/count/cap,
--- +0x128 id counter, +0x200 free-slot counter) to sanity-check it's really the object that function wants.
-DCT.key("F7", nil, function()
-  local hubs = DCT.find_all("DCTBotHub")
-  if not hubs or #hubs == 0 then
-    DCT.log("F7: no DCTBotHub found")
-    return
-  end
-  local hub = hubs[1]
-  local ok, hubAddr = pcall(function() return hub:GetAddress() end)
-  if not ok then
-    DCT.log("F7: couldn't get hub address: %s", tostring(hubAddr))
-    return
-  end
-  DCT.log("F7: hub=%s addr=%x", tostring(hub), hubAddr)
-  local function peek(offset, n, label)
-    local r, e = lib.call("peek", string.format("%x %d", hubAddr + offset, n))
-    DCT.log("F7: +0x%x (%s, %d bytes) -> %s", offset, label, n, tostring(r or e))
-  end
-  peek(0xa8, 8, "owner ptr?")
-  peek(0x1e0, 8, "array ptr?")
-  peek(0x1e8, 4, "count?")
-  peek(0x1ec, 4, "cap?")
-  peek(0x128, 4, "id counter?")
-  peek(0x200, 4, "free-slot counter?")
-  -- If +0xa8 looks like a real pointer, peek 0x168 bytes into it for the "state==3" byte too.
-  local ownerHex = lib.call("peek", string.format("%x %d", hubAddr + 0xa8, 8))
-  if ownerHex and ownerHex ~= "" and not ownerHex:find("error") then
-    -- little-endian hex -> integer
-    local owner = 0
-    for i = 7, 0, -1 do
-      owner = owner * 256 + tonumber(ownerHex:sub(i * 2 + 1, i * 2 + 2), 16)
-    end
-    if owner ~= 0 then
-      local r, e = lib.call("peek", string.format("%x %d", owner + 0x168, 1))
-      DCT.log("F7: owner+0x168 (state byte) -> %s", tostring(r or e))
-    end
-  end
-end)
-
--- Phase 2: stocks bay 0 with blade id=847 - a real, fully-built "colour B" blade (flag4=1, tbl=10,
--- role=10, colour=1, matching Mainframe 86's installed blades exactly) that the scan_registry census
--- found is NOT one of Mainframe 86's 8 installed bays (844,845,846,848,849,850,851,852) - i.e. an
--- apparently-unused shelf spare, not a duplicate of something already installed. A=186275,B=0,C=0 idle,
--- D=1,E=847. Only touches bay 0. You have a save backup; watch what actually happens in-game after this.
-local BORROWED_ENTRY = "a3d702000000000000000000010000004f030000"
-DCT.key("F8", nil, function()
-  local actor = DCT.aim({ through = true, reach = 2000 })
-  if not actor then
-    DCT.log("F8: not looking at anything")
-    return
-  end
-  local ok, repairComp = pcall(function() return actor.BladeRepair end)
-  if not ok or not repairComp then
-    DCT.log("F8: %s has no BladeRepair component (%s)", tostring(actor), tostring(repairComp))
-    return
-  end
-  local okA, mfAddr = pcall(function() return actor:GetAddress() end)
-  local okR, repairAddr = pcall(function() return repairComp:GetAddress() end)
-  if not okA or not okR then
-    DCT.log("F8: couldn't get addresses (mf=%s repair=%s)", tostring(mfAddr), tostring(repairAddr))
-    return
-  end
-  local before = lib.call("dump_bays", string.format("%x", repairAddr))
-  DCT.log("F8: %s before -> %s", tostring(actor), tostring(before))
-  local r, e = lib.call("stock_bay", string.format("%x 0 %s", mfAddr, BORROWED_ENTRY))
-  DCT.log("F8: stock_bay bay 0 -> %s", tostring(r or e))
-  local after = lib.call("dump_bays", string.format("%x", repairAddr))
-  DCT.log("F8: %s after -> %s", tostring(actor), tostring(after))
-end)
+-- Flip to true for a full per-bay trace (mint/stock/burn-in results, raw before/after dumps).
+local DEV = false
+local function devlog(...)
+  if DEV then DCT.log(...) end
+end
 
 local function get_world_addr(tag)
   local worlds = FindAllOf("World")
@@ -177,50 +32,6 @@ local function get_world_addr(tag)
   DCT.log("%s: could not resolve a world pointer", tag)
   return nil
 end
-
--- Read-only: dumps a blade's registry record (role/colour/stock bytes) by its known E/id value, to learn
--- the real byte encoding before minting anything ourselves. No writes at all.
-DCT.key("F4", nil, function()
-  local worldAddr = get_world_addr("F4")
-  if not worldAddr then return end
-  -- Verify mint_clone's stat-block copy actually worked: compare the clone's stat array against its
-  -- reference (844) - should be byte-identical if FUN_141337f30's copy really ran.
-  local ids = {872,844}
-  for _,id in ipairs(ids) do
-    local r, e = lib.call("read_stats", string.format("%x %d", worldAddr, id))
-    DCT.log("F4: read_stats(%d) -> %s", id, tostring(r or e))
-  end
-end)
-
--- mint_clone test: mints a new blade (role=1, colour=1) and copies id=844's stat-block onto it via the
--- real FUN_141337f30, instead of borrowing an existing spare. id=844 itself is untouched - check it's
--- unaffected after this.
-DCT.key("F3", nil, function()
-  local worldAddr = get_world_addr("F3")
-  if not worldAddr then return end
-  local r, e = lib.call("mint_clone", string.format("%x 1 844", worldAddr))
-  DCT.log("F3: mint_clone(colour=1, ref=844) -> %s", tostring(r or e))
-end)
-
--- Read-only census of the registry's record array (by raw index, not by known ID) to spot built,
--- unused spares sitting in a magazine somewhere, not referenced by any bay we've already dumped.
-DCT.key("F2", nil, function()
-  local worldAddr = get_world_addr("F2")
-  if not worldAddr then return end
-  local r, e = lib.call("scan_registry", string.format("%x 0 150", worldAddr))
-  DCT.log("F2: scan_registry(0,150) -> %s", tostring(r or e))
-end)
-
--- Debug: peek mainframe+0x5c0 (slot-def array ptr) and +0x5c8 (bay_category's bound-check field) raw,
--- to find out why bay_category() always reports category=0 even on Mainframe 86's 8 real bays.
-DCT.key("DEL", nil, function()
-  local actor = DCT.aim({ through = true, reach = 2000 })
-  if not actor then DCT.log("DEL: not looking at anything") return end
-  local ok, mfAddr = pcall(function() return actor:GetAddress() end)
-  if not ok then DCT.log("DEL: no address") return end
-  local r = lib.call("peek", string.format("%x 16", mfAddr + 0x5c0))
-  DCT.log("DEL: %s +0x5c0..0x5d0 -> %s", tostring(actor), tostring(r))
-end)
 
 local function le_hex(v)
   return string.format("%02x%02x%02x%02x", v % 256, math.floor(v / 256) % 256,
@@ -361,11 +172,11 @@ DCT.key("INS", nil, function()
   local okRA, repairAddr = pcall(function() return repairComp:GetAddress() end)
   if not okA or not okRA then DCT.log("Insert: couldn't get addresses") return end
 
-  local worldAddr = get_world_addr("F1")
+  local worldAddr = get_world_addr("Paste")
   if not worldAddr then return end
 
   local before = lib.call("dump_bays", string.format("%x", repairAddr))
-  DCT.log("Insert: target %s ref=%d (copied from %s) before -> %s", tostring(actor), refId, tostring(copiedFrom), tostring(before))
+  devlog("Insert: target %s ref=%d (copied from %s) before -> %s", tostring(actor), refId, tostring(copiedFrom), tostring(before))
 
   -- Find empty bay indices on the target mainframe. Every mainframe has a fixed 8 bays (0-7),
   -- confirmed in-game - FUN_145013f00 ("bay_category") turned out to resolve some other internal
@@ -376,7 +187,7 @@ DCT.key("INS", nil, function()
     local occupied = entryHex ~= nil and #entryHex >= 32 and entryHex:sub(25, 32) ~= "00000000"
     if not occupied then table.insert(emptyBays, bay) end
   end
-  DCT.log("Insert: empty bays: %s", table.concat(emptyBays, ","))
+  devlog("Insert: empty bays: %s", table.concat(emptyBays, ","))
   if #emptyBays == 0 then
     DCT.log("Insert: nothing to stock")
     DCT.toast("BladeStocker: no empty bays here", "info")
@@ -396,7 +207,7 @@ DCT.key("INS", nil, function()
       return
     end
   else
-    DCT.log("Insert: cost unknown (unitCost=%s, gameState=%s) - stocking for free", tostring(unitCost), tostring(gameState))
+    devlog("Insert: cost unknown (unitCost=%s, gameState=%s) - stocking for free", tostring(unitCost), tostring(gameState))
   end
 
   -- Mint a fresh clone for each empty bay and stock it in, paying per bay actually stocked.
@@ -409,7 +220,7 @@ DCT.key("INS", nil, function()
     else
       local entry = "a3d7020000000000" .. "00000000" .. "01000000" .. le_hex(newId)
       local r, e = lib.call("stock_bay", string.format("%x %d %s", mfAddr, bay, entry))
-      DCT.log("Insert: bay %d <- minted id=%d -> %s", bay, newId, tostring(r or e))
+      devlog("Insert: bay %d <- minted id=%d -> %s", bay, newId, tostring(r or e))
       local burnedOk = mark_burned_in(newId)
       if not burnedOk then DCT.log("Insert: bay %d - could not mark id=%d as burned in", bay, newId) end
       table.insert(stocked, string.format("bay%d=id%d", bay, newId))
@@ -419,8 +230,11 @@ DCT.key("INS", nil, function()
     end
   end
 
-  local after = lib.call("dump_bays", string.format("%x", repairAddr))
-  DCT.log("Insert: stocked [%s]; after -> %s", table.concat(stocked, ", "), tostring(after))
+  DCT.log("Insert: stocked %d bay(s) [%s]", #stocked, table.concat(stocked, ", "))
+  if DEV then
+    local after = lib.call("dump_bays", string.format("%x", repairAddr))
+    devlog("Insert: after -> %s", tostring(after))
+  end
   if #stocked > 0 then
     if unitCost and gameState then
       DCT.toast(string.format("BladeStocker: stocked %d bay(s), spent %s", #stocked, format_money(unitCost * #stocked)), "success")

@@ -1,9 +1,9 @@
 {
   "id": "BladeStocker",
   "name": "Blade Stocker (experimental)",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": "Quales",
-  "description": "Experimental: calls a few native DCTMainframe/UDCTRepairComponent functions directly (found by reverse-engineering AITycoon-Win64-Shipping.exe) to see if bots can be made to install a blade into a bay that never had one. Phase 1: read-only diagnostic dump of the native per-bay repair-state array, disabled by default.",
+  "description": "Copy (Home) a correctly-stocked mainframe's blade, Paste (Insert) it into another mainframe's empty bays: mints fresh, correctly-typed, already-burned-in blades and charges their real build cost.",
   "enabled": true,
   "min_modkit": "0.7.1",
   "multiplayer": "host_only"

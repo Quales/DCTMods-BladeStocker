@@ -18,9 +18,6 @@ than borrowing an existing shelf spare is deliberate: borrowing left the Hub's o
 stock tracking unaware the blade had been moved, so the same blade ended up referenced in two
 places at once. Minting avoids that entirely.
 
-The other keybinds (F2-F9, DEL) are read-only or one-off diagnostics left over from reverse-
-engineering the native blade registry and per-bay repair state; they're not needed to use the mod.
-
 ## Installing
 
 From the [latest release](../../releases/latest), grab `BladeStocker.zip` and extract it straight
