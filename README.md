@@ -48,3 +48,7 @@ after editing `main.lua`, since mods load once at startup.
 
 CI builds the DLL on every push via the same script (see `.github/workflows/build.yml`) and
 publishes it as a release asset whenever a `v*` tag is pushed.
+
+## License
+
+All rights reserved - see [LICENSE](LICENSE).

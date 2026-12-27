@@ -241,6 +241,17 @@ uintptr_t find_record(unsigned long long registry, int id) {
   if (!readable(reinterpret_cast<void*>(record), 0x40)) return 0;
   return record;
 }
+
+// Every genuine blade record this mod has ever observed has flag4==1 and a 10-element/10-capacity
+// stat array (see the top-of-file notes on the 0x40-byte record layout). A mismatch means the game's
+// internal layout has moved underneath these hardcoded offsets - almost certainly a game update.
+bool record_layout_ok(uintptr_t record) {
+  if (!readable(reinterpret_cast<void*>(record), 0x40)) return false;
+  uint8_t flag4 = *reinterpret_cast<uint8_t*>(record + 0x4);
+  int32_t count = *reinterpret_cast<int32_t*>(record + 0x10);
+  int32_t cap = *reinterpret_cast<int32_t*>(record + 0x14);
+  return flag4 == 1 && count == 10 && cap == 10;
+}
 }  // namespace
 
 // read_blade("<world pointer, hex> <id, decimal>") -> "index=<> record=<> raw=<80 hex chars>" or "error: ...".
@@ -374,6 +385,15 @@ DCT_EXPORT const char* mint_clone(const char* text) {
 
   uintptr_t refRecord = find_record(registry, static_cast<int>(refId));
   if (!refRecord) return answer("error: reference id not found in registry");
+
+  // Every real blade we've ever seen has flag4==1 and a 10-element/10-capacity stat array (see the
+  // top-of-file notes on the 0x40-byte record layout). If the reference doesn't match that, this
+  // build's record layout has moved (most likely a game update) and this offset map can't be
+  // trusted - bail out before touching anything, rather than mint/write against the wrong bytes.
+  if (!record_layout_ok(refRecord)) {
+    return answer("error: layout mismatch - this game build doesn't match BladeStocker's native "
+                   "offsets (likely a game update). Nothing was changed.");
+  }
   uint8_t colour = *reinterpret_cast<uint8_t*>(refRecord + 0x18);
 
   auto mint = reinterpret_cast<MintFn>(live_address(kMintRva));
@@ -382,6 +402,15 @@ DCT_EXPORT const char* mint_clone(const char* text) {
 
   uintptr_t newRecord = find_record(registry, newId);
   if (!newRecord) return answer("error: minted but could not re-read new record");
+
+  // Same check on the freshly minted record, before copying stats onto it: if the mint function
+  // itself didn't produce what this layout predicts, something shifted - stop before corrupting it
+  // further. The blade is minted but left unconfigured; nothing else is touched.
+  if (!record_layout_ok(newRecord)) {
+    return answer("error: layout mismatch after mint - this game build doesn't match BladeStocker's "
+                   "native offsets (likely a game update). A blade was minted but left unconfigured; "
+                   "nothing else was changed.");
+  }
 
   auto copyStats = reinterpret_cast<CopyStatsFn>(live_address(kCopyStatsRva));
   copyStats(reinterpret_cast<void*>(newRecord + 0x8), reinterpret_cast<void*>(refRecord + 0x8));

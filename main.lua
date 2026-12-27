@@ -15,6 +15,21 @@ local function devlog(...)
   if DEV then DCT.log(...) end
 end
 
+-- Set once mint_clone reports its native layout sanity check failed (see DumpRepair.cpp's
+-- record_layout_ok) - almost certainly a game update that moved the offsets this DLL was built
+-- against. Once true, HOME/INS refuse to do anything further for the rest of this session rather
+-- than risk silently writing to the wrong bytes.
+local incompatible = false
+local function check_incompatible(result)
+  if result and result:find("layout mismatch", 1, true) then
+    incompatible = true
+    DCT.log("BladeStocker: %s", result)
+    DCT.toast("BladeStocker: incompatible with this game version - disabled, see log", "error")
+    return true
+  end
+  return false
+end
+
 local function get_world_addr(tag)
   local worlds = FindAllOf("World")
   if worlds and #worlds > 0 then
@@ -132,6 +147,7 @@ end
 -- COPY: aim at a mainframe that already has at least one correctly-typed blade in a bay, press HOME.
 -- Remembers that blade's id as the reference for PASTE's mint_clone calls.
 DCT.key("HOME", nil, function()
+  if incompatible then DCT.toast("BladeStocker: disabled - incompatible with this game version", "error") return end
   local actor = DCT.aim({ through = true, reach = 2000 })
   if not actor then DCT.log("Copy: not looking at anything") return end
   local okR, repairComp = pcall(function() return actor.BladeRepair end)
@@ -162,6 +178,7 @@ end)
 -- blade cloned from the reference COPY last captured, and stocks it in via stock_bay. No duplicate
 -- IDs (each mint is globally unique), no shelf/magazine interaction at all.
 DCT.key("INS", nil, function()
+  if incompatible then DCT.toast("BladeStocker: disabled - incompatible with this game version", "error") return end
   if not copiedRefId then DCT.log("Paste: press HOME over a correctly-stocked mainframe first") return end
   local refId = copiedRefId
   local actor = DCT.aim({ through = true, reach = 2000 })
@@ -214,6 +231,7 @@ DCT.key("INS", nil, function()
   local stocked = {}
   for _, bay in ipairs(emptyBays) do
     local mr, me = lib.call("mint_clone", string.format("%x %d", worldAddr, refId))
+    if check_incompatible(mr) then break end
     local newId = mr and tonumber(mr:match("minted id=(%d+)"))
     if not newId then
       DCT.log("Insert: bay %d - mint_clone failed: %s", bay, tostring(mr or me))
