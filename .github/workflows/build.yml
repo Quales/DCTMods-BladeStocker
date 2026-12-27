@@ -24,9 +24,10 @@ jobs:
         shell: pwsh
         run: |
           $stage = "stage/BladeStocker"
-          New-Item -ItemType Directory -Force "$stage/dll" | Out-Null
+          New-Item -ItemType Directory -Force "$stage/dll", "$stage/tweaks" | Out-Null
           Copy-Item dll/DumpRepair.dll "$stage/dll/"
           Copy-Item main.lua, mod.json "$stage/"
+          Copy-Item tweaks/blade-cap.json "$stage/tweaks/"
           Compress-Archive -Path "stage/BladeStocker" -DestinationPath "BladeStocker.zip"
 
       - name: Upload build artifacts

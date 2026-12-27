@@ -3,6 +3,12 @@
 A DCTModKit mod for DataCenter Tycoon. Lets you fill a mainframe's empty blade bays with real,
 correctly-typed blades without using the "faulty blade" auto-repair flow or bot animations.
 
+Built and tested against game version **1.0.3** (see `mod.json`'s `game_version` - informational
+only, not enforced by DCTModKit). The native DLL hardcodes addresses and struct offsets
+reverse-engineered from that exact build; a game update can shift them, so mint_clone sanity-checks
+the record layout before writing anything and refuses cleanly (toast + log) instead of corrupting
+a blade if a mismatch is detected.
+
 ## Usage
 
 - **HOME** (Copy): aim at a mainframe that already has at least one correctly-typed blade in a bay.
@@ -18,6 +24,10 @@ than borrowing an existing shelf spare is deliberate: borrowing left the Hub's o
 stock tracking unaware the blade had been moved, so the same blade ended up referenced in two
 places at once. Minting avoids that entirely.
 
+BladeStocker also ships a DCTModKit tweak (`tweaks/blade-cap.json`) that raises the game's global
+blade limit (`DCTBladeSettings.MaxBlades`) from its default 1000 to 10000, since heavy minting
+hits that ceiling quickly - past it, Paste fails with "mint failed" for every remaining bay.
+
 ## Installing
 
 From the [latest release](../../releases/latest), grab `BladeStocker.zip` and extract it straight
@@ -28,6 +38,7 @@ DCTMods/BladeStocker/
   dll/DumpRepair.dll
   main.lua
   mod.json
+  tweaks/blade-cap.json
 ```
 
 (The release also has `DumpRepair.dll` on its own, for updating just the DLL in an existing

@@ -234,7 +234,11 @@ DCT.key("INS", nil, function()
     if check_incompatible(mr) then break end
     local newId = mr and tonumber(mr:match("minted id=(%d+)"))
     if not newId then
-      DCT.log("Insert: bay %d - mint_clone failed: %s", bay, tostring(mr or me))
+      -- A failed mint is a "stuck" condition (cap reached, bad registry state), not a per-bay
+      -- fluke - it'll fail identically for every remaining bay, so stop instead of spamming the log.
+      DCT.log("Insert: bay %d - mint_clone failed, stopping: %s", bay, tostring(mr or me))
+      DCT.toast("BladeStocker: mint failed - hit DCTBladeSettings.MaxBlades? (see log)", "error")
+      break
     else
       local entry = "a3d7020000000000" .. "00000000" .. "01000000" .. le_hex(newId)
       local r, e = lib.call("stock_bay", string.format("%x %d %s", mfAddr, bay, entry))
