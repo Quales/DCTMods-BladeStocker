@@ -227,6 +227,14 @@ local function le_hex(v)
     math.floor(v / 65536) % 256, math.floor(v / 16777216) % 256)
 end
 
+-- "$350 000": a money amount with a $ sign and spaces between thousands.
+local function format_money(v)
+  local sign = v < 0 and "-" or ""
+  local digits = tostring(math.floor(math.abs(v)))
+  local grouped = digits:reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^%s+", "")
+  return "$" .. sign .. grouped
+end
+
 -- Borrowing an existing spare (via stock_bay) turned out to leave the Hub's own shelf/magazine stock
 -- tracking un-updated - the blade would then be referenced both by the shelf and by the mainframe bay
 -- at once, a real duplicate-reference risk. mint_clone avoids this entirely: it mints a brand-new,
@@ -235,6 +243,44 @@ end
 -- referencing the shelf at all. So COPY just remembers which blade id to use as the reference.
 local copiedRefId = nil
 local copiedFrom = nil
+local copiedUnitCost = nil
+
+-- Builds {FName comparison index -> part price} from the live hardware catalog. A blade's own
+-- stat-block (see mint_clone above) is literally its 10 parts' FName comparison indices, so summing
+-- each element's price here gives the blade's real build cost with no extra native code needed.
+local function build_part_price_index()
+  local ok, catalogs = pcall(FindAllOf, "DCTHardwareCatalog")
+  if not ok or not catalogs or not catalogs[1] then return nil end
+  local catalog = catalogs[1]
+  local idxToPrice = {}
+  local okParts, parts = pcall(function() return catalog.Parts end)
+  if not okParts or not parts then return nil end
+  for i = 1, #parts do
+    local p = parts[i]
+    local okIdx, idx = pcall(function() return p.ID:GetComparisonIndex() end)
+    local okPrice, price = pcall(function() return p.Price end)
+    if okIdx and okPrice then idxToPrice[idx] = price end
+  end
+  return idxToPrice
+end
+
+-- Sums a blade's build cost from its own stat-block (read_stats' raw hex: ten 8-byte little-endian
+-- elements, one per part - see mint_clone's comment above for how this was found).
+local function blade_cost(worldAddr, id, idxToPrice)
+  local raw, err = lib.call("read_stats", string.format("%x %d", worldAddr, id))
+  local hex = raw and raw:match("raw=(%x+)")
+  if not hex then return nil, err or "no raw stats" end
+  local total = 0
+  for i = 1, #hex, 16 do
+    local elem = hex:sub(i, i + 15)
+    if #elem == 16 then
+      local idx = tonumber(elem:sub(1, 2), 16) + tonumber(elem:sub(3, 4), 16) * 256
+        + tonumber(elem:sub(5, 6), 16) * 65536 + tonumber(elem:sub(7, 8), 16) * 16777216
+      total = total + (idxToPrice[idx] or 0)
+    end
+  end
+  return total
+end
 
 local function first_occupied_bay_id(dump)
   if not dump then return nil end
@@ -266,10 +312,19 @@ DCT.key("HOME", nil, function()
   local id = first_occupied_bay_id(dump)
   if not id then DCT.log("Copy: %s has no occupied bay to copy from", tostring(actor)) return end
 
+  local worldAddr = get_world_addr("Copy")
+  local idxToPrice = worldAddr and build_part_price_index()
+  local unitCost = idxToPrice and blade_cost(worldAddr, id, idxToPrice)
+
   copiedRefId = id
   copiedFrom = tostring(actor)
-  DCT.log("Copy: from %s, reference blade id=%d", copiedFrom, id)
-  DCT.toast(string.format("BladeStocker: copied blade id=%d as reference", id), "success")
+  copiedUnitCost = unitCost
+  DCT.log("Copy: from %s, reference blade id=%d, unit cost=%s", copiedFrom, id, tostring(unitCost))
+  if unitCost then
+    DCT.toast(string.format("BladeStocker: copied blade id=%d as reference (%s/blade)", id, format_money(unitCost)), "success")
+  else
+    DCT.toast(string.format("BladeStocker: copied blade id=%d as reference (cost unknown)", id), "warning")
+  end
 end)
 
 -- PASTE: aim at a mainframe with empty bays, press Insert. For each empty bay, mints a brand-new
@@ -308,7 +363,23 @@ DCT.key("INS", nil, function()
     return
   end
 
-  -- Mint a fresh clone for each empty bay and stock it in.
+  -- Cost check: DCTGameState's own CanAfford/TrySpendMoney (Hardware category, like a normal
+  -- workbench build) - not a raw CompanyMoney write, so the HUD and finance stats update correctly.
+  local unitCost = copiedUnitCost
+  local gameState = FindAllOf("DCTGameState")[1]
+  if unitCost and gameState then
+    local totalCost = unitCost * #emptyBays
+    local okAfford, canAfford = pcall(function() return gameState:CanAfford(totalCost) end)
+    if not okAfford or not canAfford then
+      DCT.log("Insert: can't afford %d (unit=%d x %d bays)", totalCost, unitCost, #emptyBays)
+      DCT.toast(string.format("BladeStocker: can't afford %s for %d bay(s)", format_money(totalCost), #emptyBays), "error")
+      return
+    end
+  else
+    DCT.log("Insert: cost unknown (unitCost=%s, gameState=%s) - stocking for free", tostring(unitCost), tostring(gameState))
+  end
+
+  -- Mint a fresh clone for each empty bay and stock it in, paying per bay actually stocked.
   local stocked = {}
   for _, bay in ipairs(emptyBays) do
     local mr, me = lib.call("mint_clone", string.format("%x %d", worldAddr, refId))
@@ -320,13 +391,20 @@ DCT.key("INS", nil, function()
       local r, e = lib.call("stock_bay", string.format("%x %d %s", mfAddr, bay, entry))
       DCT.log("Insert: bay %d <- minted id=%d -> %s", bay, newId, tostring(r or e))
       table.insert(stocked, string.format("bay%d=id%d", bay, newId))
+      if unitCost and gameState then
+        pcall(function() gameState:TrySpendMoney(unitCost, 5) end)
+      end
     end
   end
 
   local after = lib.call("dump_bays", string.format("%x", repairAddr))
   DCT.log("Insert: stocked [%s]; after -> %s", table.concat(stocked, ", "), tostring(after))
   if #stocked > 0 then
-    DCT.toast(string.format("BladeStocker: stocked %d bay(s) from reference id=%d", #stocked, refId), "success")
+    if unitCost and gameState then
+      DCT.toast(string.format("BladeStocker: stocked %d bay(s), spent %s", #stocked, format_money(unitCost * #stocked)), "success")
+    else
+      DCT.toast(string.format("BladeStocker: stocked %d bay(s) from reference id=%d", #stocked, refId), "success")
+    end
   else
     DCT.toast("BladeStocker: nothing stocked - mint_clone failed, see log", "error")
   end

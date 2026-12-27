@@ -1,0 +1,50 @@
+# BladeStocker
+
+A DCTModKit mod for DataCenter Tycoon. Lets you fill a mainframe's empty blade bays with real,
+correctly-typed blades without using the "faulty blade" auto-repair flow or bot animations.
+
+## Usage
+
+- **HOME** (Copy): aim at a mainframe that already has at least one correctly-typed blade in a bay.
+  Remembers that blade as the reference, and its build cost.
+- **INS** (Paste): aim at a mainframe with empty bays. Mints a brand-new clone of the reference
+  blade for every empty bay, checks you can afford the total cost (same Hardware category as a
+  normal workbench build), and charges it through the game's own finance system.
+
+A toast in the game's notification corner confirms each Copy and Paste, including cost.
+
+Minting a fresh blade per bay (via the game's own blade-creation and stat-copy functions) rather
+than borrowing an existing shelf spare is deliberate: borrowing left the Hub's own shelf/magazine
+stock tracking unaware the blade had been moved, so the same blade ended up referenced in two
+places at once. Minting avoids that entirely.
+
+The other keybinds (F2-F9, DEL) are read-only or one-off diagnostics left over from reverse-
+engineering the native blade registry and per-bay repair state; they're not needed to use the mod.
+
+## Installing
+
+Grab `DumpRepair.dll` from the [latest release](../../releases/latest) and drop it into this mod's
+`dll/` folder (next to `main.lua`), so you have:
+
+```
+BladeStocker/
+  dll/DumpRepair.dll
+  main.lua
+  mod.json
+```
+
+## Building the DLL manually
+
+Requires the Visual Studio C++ Build Tools (x64) - the "Desktop development with C++" workload,
+or just the "MSVC v143 - VS 2022 C++ x64/x86 build tools" + "Windows SDK" components.
+
+```powershell
+./src/build.ps1
+```
+
+This compiles `src/DumpRepair.cpp` with `cl.exe` and writes `dll/DumpRepair.dll`. The DLL must be
+rebuilt whenever `DumpRepair.cpp` changes, but the game only needs a full restart (not a rebuild)
+after editing `main.lua`, since mods load once at startup.
+
+CI builds the DLL on every push via the same script (see `.github/workflows/build.yml`) and
+publishes it as a release asset whenever a `v*` tag is pushed.
