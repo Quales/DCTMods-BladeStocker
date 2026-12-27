@@ -1,7 +1,7 @@
 {
   "id": "BladeStocker",
   "name": "Blade Stocker (experimental)",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Quales",
   "description": "Experimental: calls a few native DCTMainframe/UDCTRepairComponent functions directly (found by reverse-engineering AITycoon-Win64-Shipping.exe) to see if bots can be made to install a blade into a bay that never had one. Phase 1: read-only diagnostic dump of the native per-bay repair-state array, disabled by default.",
   "enabled": true,
